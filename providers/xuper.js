@@ -12512,6 +12512,16 @@ function __xuperYear(value) {
   return match ? Number(match[0]) : 0;
 }
 
+// Sequel number from "Part 2" / "Parte 2" / "Part II" style titles, 0 if none.
+function __xuperSequelNumber(title) {
+  var s = __xuperNormalize(title);
+  var m = s.match(/\b(?:part|parte)\s*(\d+)\b/) || s.match(/\b(?:part|parte)\s+(i{1,3}|iv|v)\b/);
+  if (!m) return 0;
+  if (/^\d+$/.test(m[1])) return Number(m[1]);
+  var map = { i: 1, ii: 2, iii: 3, iv: 4, v: 5 };
+  return map[m[1].toLowerCase()] || 0;
+}
+
 async function __xuperTitle(tmdbId, mediaType) {
   var type = mediaType === "tv" ? "tv" : "movie";
   var id = String(tmdbId == null ? "" : tmdbId).trim();
@@ -12550,6 +12560,7 @@ async function __xuperGetStreams(tmdbId, mediaType, season, episode) {
     if (episode != null) query.episode = Number(episode);
   }
   var found = await globalThis.__tv.search(query);
+  var wantPart = Math.max(__xuperSequelNumber(info.title), __xuperSequelNumber(info.originalTitle));
   var candidates = (Array.isArray(found) ? found : []).filter(function (item) {
     return item && !item.adult;
   }).map(function (item) {
@@ -12557,6 +12568,9 @@ async function __xuperGetStreams(tmdbId, mediaType, season, episode) {
       __xuperSimilarity(item.title, info.title),
       __xuperSimilarity(item.title, info.originalTitle)
     );
+    var itemPart = __xuperSequelNumber(item.title);
+    if (wantPart && itemPart && itemPart !== wantPart) score -= 0.6; // Part 1 must not stand in for Part 2
+    else if (wantPart && !itemPart) score -= 0.15;
     var itemYear = __xuperYear(item.year);
     if (info.year && itemYear) {
       var yearDiff = Math.abs(info.year - itemYear);

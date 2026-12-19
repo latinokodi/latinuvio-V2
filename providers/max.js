@@ -525,12 +525,25 @@ function stripSeason(s) {
   return (s || "").replace(new RegExp(SEASON_RE.source, "gi"), " ").replace(/\s+/g, " ").trim();
 }
 
+// "Part 2" / "Parte 2" / "Part II" -> 2 (0 when the title has no part number).
+function sequelNumber(text) {
+  var s = String(text || "").toLowerCase()
+    .replace(/[áàäâã]/g, "a").replace(/[éèëê]/g, "e").replace(/[íìïî]/g, "i")
+    .replace(/[óòöôõ]/g, "o").replace(/[úùüû]/g, "u").replace(/ñ/g, "n");
+  var m = s.match(/\b(?:part|parte)\s*(\d+|i{1,3}|iv|v)\b/);
+  if (!m) return 0;
+  if (/^\d+$/.test(m[1])) return Number(m[1]);
+  var map = { i: 1, ii: 2, iii: 3, iv: 4, v: 5 };
+  return map[m[1]] || 0;
+}
+
 async function find(name, year, kind, season) {
   year = String(year || "").slice(0, 4);
   var seasonWanted = season != null && season !== "" ? parseInt(season, 10) : null;
   var res = await searchItems(name, 50, 1);
   var wanted = kind === "series" ? "teleplay" : "movie";
   var nq = norm(name);
+  var wantPart = sequelNumber(name);
   var best = null, bestScore = 0;
   for (var i = 0; i < res.items.length; i++) {
     var it = res.items[i];
@@ -553,6 +566,10 @@ async function find(name, year, kind, season) {
     var ry = String(it.releaseTime || "").slice(0, 4);
     if (year && ry === year) score += 20;
     else if (year && ry) score -= 30; // año distinto: señal leve en contra
+    // "Batman: Knightfall Part 1" must not stand in for "Parte 2".
+    var itPart = sequelNumber(nameRaw + " " + aliasRaw);
+    if (wantPart && itPart && itPart !== wantPart) score -= 100;
+    else if (wantPart && !itPart) score -= 25;
     if (seasonWanted != null && kind === "series") {
       var m = (nameRaw + " " + aliasRaw).match(SEASON_RE);
       var s = m ? parseInt(m[2], 10) : null;

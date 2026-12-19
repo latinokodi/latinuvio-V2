@@ -1164,6 +1164,30 @@ function getSearchQuery(title) {
     return q.replace(/\s+/g, " ").trim();
 }
 
+// Token-overlap title score (0..100). cleanTitle() cuts at ":" (for subtitle
+// stripping) which turned "Batman: Knightfall Parte 2" into "batman" and
+// matched any Batman movie; this compares the full title word by word.
+function titleTokens(text) {
+    return String(text || "").toLowerCase()
+        .replace(/[áàäâ]/g, "a").replace(/[éèëê]/g, "e").replace(/[íìïî]/g, "i")
+        .replace(/[óòöô]/g, "o").replace(/[úùüû]/g, "u").replace(/ñ/g, "n")
+        .replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/).filter(Boolean);
+}
+
+function titleScore(candidate, query) {
+    const c = titleTokens(candidate), q = titleTokens(query);
+    if (!c.length || !q.length) return 0;
+    if (c.join(" ") === q.join(" ")) return 100;
+    const common = c.filter(t => q.indexOf(t) >= 0).length;
+    const coverQ = common / q.length;
+    const coverC = common / c.length;
+    if (coverQ >= 0.75 && coverC >= 0.5) return Math.round(70 + 30 * coverQ);
+    if (coverQ >= 0.6 && coverC >= 0.8) return Math.round(60 + 30 * coverQ);
+    // site titles often carry a prefix/suffix ("Póster de Clayface", "... (2026)")
+    if (coverQ >= 0.9 && (c.length - common) <= 3) return Math.round(70 + 20 * coverQ);
+    return 0;
+}
+
 async function getTMDBInfo(id, type) {
     const titles = new Set();
     let year = "";
@@ -1824,27 +1848,26 @@ async function getStreams(id, type, season, episode) {
         return [];
     }
 
+    // Score every result against all TMDB title variants (token coverage, no
+    // loose "first movie of that type" fallback: a wrong title is worse than
+    // no stream).
     let matchedPost = null;
+    let bestTitleScore = 0;
     for (const title of info.titles) {
         const query = getSearchQuery(title);
         if (!query) continue;
-        const cleaned = cleanTitle(title);
         const posts = await searchAllPeliculas(query, type);
-        if (posts && posts.length > 0) {
-            // Find best matches by cleaned title and correct type
-            const matchesType = type === "tv" ? "tvshows" : "movies";
-            matchedPost = posts.find(p => {
-                if (p.type !== matchesType) return false;
-                const pTitle = cleanTitle(p.title);
-                return pTitle.includes(cleaned) || cleaned.includes(pTitle);
-            });
-            if (matchedPost) break;
-            
-            // Fallback to first matching type post
-            matchedPost = posts.find(p => p.type === matchesType);
-            if (matchedPost) break;
+        if (!posts || !posts.length) continue;
+        const matchesType = type === "tv" ? "tvshows" : "movies";
+        for (const p of posts) {
+            if (p.type !== matchesType) continue;
+            let sc = 0;
+            for (const t of info.titles) sc = Math.max(sc, titleScore(p.title, t));
+            if (sc > bestTitleScore) { bestTitleScore = sc; matchedPost = p; }
         }
+        if (matchedPost && bestTitleScore >= 80) break;
     }
+    if (matchedPost && bestTitleScore < 60) matchedPost = null;
 
     if (!matchedPost) {
         console.log("[AllpeliculasSE] No matching titles found on AllPeliculas search.");

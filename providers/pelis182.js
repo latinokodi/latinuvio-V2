@@ -1632,6 +1632,30 @@ function cleanTitle(title) {
         .trim();
 }
 
+// Token-overlap title score (0..100). Unlike cleanTitle it does NOT cut at
+// ":" so "Batman: Knightfall Parte 2" cannot collapse to a bare "Batman"
+// that then matches any other Batman movie.
+function titleTokens(text) {
+    return String(text || "").toLowerCase()
+        .replace(/[áàäâ]/g, "a").replace(/[éèëê]/g, "e").replace(/[íìïî]/g, "i")
+        .replace(/[óòöô]/g, "o").replace(/[úùüû]/g, "u").replace(/ñ/g, "n")
+        .replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/).filter(Boolean);
+}
+
+function titleScore(candidate, query) {
+    const c = titleTokens(candidate), q = titleTokens(query);
+    if (!c.length || !q.length) return 0;
+    if (c.join(" ") === q.join(" ")) return 100;
+    const common = c.filter(t => q.indexOf(t) >= 0).length;
+    const coverQ = common / q.length;
+    const coverC = common / c.length;
+    if (coverQ >= 0.75 && coverC >= 0.5) return Math.round(70 + 30 * coverQ);
+    if (coverQ >= 0.6 && coverC >= 0.8) return Math.round(60 + 30 * coverQ);
+    // site titles often carry a prefix/suffix ("Póster de Clayface", "... (2026)")
+    if (coverQ >= 0.9 && (c.length - common) <= 3) return Math.round(70 + 20 * coverQ);
+    return 0;
+}
+
 function getSearchCandidates(titles) {
     const candidates = new Set();
     const authorPrefixes = [
@@ -1752,10 +1776,9 @@ async function getStreams(id, type, season, episode) {
             }
         }
 
-        // Fuzzy match
+        // Fuzzy match on token coverage (does not cut the title at ":")
         let bestMatch = null;
-        let bestScore = -999;
-        const cleanedQueries = info.titles.map(t => cleanTitle(t));
+        let bestScore = 0;
 
         for (const item of articles) {
             if (type === "movie" && !item.isMovie) continue;
@@ -1763,24 +1786,10 @@ async function getStreams(id, type, season, episode) {
 
             if (type === "tv" && season && item.seasonNum && parseInt(item.seasonNum) !== parseInt(season)) continue;
 
-            const cleanedTitleStr = cleanTitle(item.title);
-            
-            // Score against all TMDB titles and pick the highest score
-            let maxScore = -999;
-            for (const cleanedQuery of cleanedQueries) {
-                let score = 0;
-                if (cleanedTitleStr === cleanedQuery) {
-                    score += 100;
-                } else if (cleanedTitleStr.includes(cleanedQuery) || cleanedQuery.includes(cleanedTitleStr)) {
-                    score += 40;
-                }
-
-                const lengthDiff = Math.abs(cleanedTitleStr.length - cleanedQuery.length);
-                score -= lengthDiff * 0.05;
-                
-                if (score > maxScore) {
-                    maxScore = score;
-                }
+            let maxScore = 0;
+            for (const t of info.titles) {
+                const sc = titleScore(item.title, t);
+                if (sc > maxScore) maxScore = sc;
             }
 
             if (maxScore > bestScore) {
@@ -1789,7 +1798,7 @@ async function getStreams(id, type, season, episode) {
             }
         }
 
-        if (!bestMatch || bestScore < 10) return [];
+        if (!bestMatch || bestScore < 60) return [];
 
         const streams = [];
 

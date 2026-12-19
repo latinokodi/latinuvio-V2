@@ -1228,19 +1228,40 @@ async function searchSite(query) {
   return Array.isArray(pageProps.movies) ? pageProps.movies : [];
 }
 
+// Token-overlap score (0..100): full-title words, no bare-substring match —
+// "Batman" must not match "Batman: Knightfall Parte 2: Knightquest".
+function titleTokens(text) {
+  return String(text || "").toLowerCase()
+    .replace(/[áàäâ]/g, "a").replace(/[éèëê]/g, "e").replace(/[íìïî]/g, "i")
+    .replace(/[óòöô]/g, "o").replace(/[úùüû]/g, "u").replace(/ñ/g, "n")
+    .replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/).filter(Boolean);
+}
+
+function titleScore(candidate, query) {
+  const c = titleTokens(candidate), q = titleTokens(query);
+  if (!c.length || !q.length) return 0;
+  if (c.join(" ") === q.join(" ")) return 100;
+  const common = c.filter(t => q.indexOf(t) >= 0).length;
+  const coverQ = common / q.length;
+  const coverC = common / c.length;
+  if (coverQ >= 0.75 && coverC >= 0.5) return Math.round(70 + 30 * coverQ);
+  if (coverQ >= 0.6 && coverC >= 0.8) return Math.round(60 + 30 * coverQ);
+  if (coverQ >= 0.9 && (c.length - common) <= 3) return Math.round(70 + 20 * coverQ);
+  return 0;
+}
+
 function pickMovie(movies, id, title) {
   const wantedId = String(id);
   for (const movie of movies) {
     if (String(movie.TMDbId) === wantedId) return movie;
   }
-  const wanted = H.slugSlug(title);
-  if (wanted) {
-    for (const movie of movies) {
-      const name = H.slugSlug(((movie.titles || {}).name) || '');
-      if (name && (name.indexOf(wanted) >= 0 || wanted.indexOf(name) >= 0)) return movie;
-    }
+  let best = null, bestScore = 0;
+  for (const movie of movies) {
+    const name = ((movie.titles || {}).name) || '';
+    const sc = titleScore(name, title);
+    if (sc > bestScore) { bestScore = sc; best = movie; }
   }
-  return null;
+  return bestScore >= 60 ? best : null;
 }
 
 async function playerEmbed(playerUrl) {
@@ -1300,5 +1321,4 @@ async function getStreams(id, type, season, episode) {
 }
 
 module.exports = { getStreams };
-
 
