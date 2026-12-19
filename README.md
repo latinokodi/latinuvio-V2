@@ -5,10 +5,10 @@
   # Proveedores Latino para Nuvio
 
   [![Version](https://img.shields.io/badge/version-0.2.0-blueviolet?style=for-the-badge)](https://github.com/latinokodi/latinuvio-V2)
-  [![Proveedores](https://img.shields.io/badge/Proveedores-23-blue?style=for-the-badge)](https://github.com/latinokodi/latinuvio-V2)
+  [![Proveedores](https://img.shields.io/badge/Proveedores-32-blue?style=for-the-badge)](https://github.com/latinokodi/latinuvio-V2)
   [![Status](https://img.shields.io/badge/status-active-success?style=for-the-badge)](https://github.com/latinokodi/latinuvio-V2)
 
-  Colección de 23 proveedores HTTP optimizados en **Español Latino y Castellano** para la aplicación **Nuvio**.
+  Colección de 32 proveedores HTTP optimizados en **Español Latino y Castellano** para la aplicación **Nuvio**.
 
 </div>
 
