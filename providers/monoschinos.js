@@ -2610,7 +2610,7 @@ async function resolveVoe(embedUrl) {
 async function resolveStreamWish(embedUrl) {
   const rawId = ((embedUrl.match(/\/e\/([^/]+)/i) || [])[1] || embedUrl.split('/').pop() || '').replace(/\.html$/, '');
   const host = (embedUrl.match(/^(https?:\/\/[^/]+)/) || [])[1] || 'https://hlswish.com';
-  const mirrors = [host, 'https://streamwish.to', 'https://awish.pro', 'https://wishfast.top', 'https://hanerix.com'];
+  const mirrors = [host, 'https://streamwish.to', 'https://wishfast.top', 'https://hanerix.com'];
   for (const base of mirrors) {
     try {
       const mirror = `${base}/e/${rawId}`;
