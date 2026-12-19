@@ -1,3 +1,426 @@
+// --- local helper modules inlined (Nuvio QuickJS only resolves cheerio / crypto-js) ---
+var __localModule = (function () {
+  var __defs = {};
+  function __localModule(name) { return __defs[name]; }
+  function __define(name, factory) {
+    var mod = { exports: {} };
+    factory(mod, mod.exports);
+    __defs[name] = mod.exports;
+  }
+  __define("stream_labels.js", function (module, exports) {
+/**
+ * stream_labels.js — Rich stream metadata parser for Latinuvio V2
+ *
+ * Parses video URLs and stream metadata to produce premium two-line labels
+ * showing codec, audio, HDR, source, bit depth, and more.
+ *
+ * Integration point: call buildStreamLabel(stream, providerName) where
+ * the stream object has { url, quality, serverName/serverLabel, lang/language }.
+ */
+
+// ── Quality weight map for Nuvio's built-in sorter ──
+var Q_WEIGHTS = {
+  '4K': 100, '2160p': 95, '1440p': 85, '1080p': 80,
+  '720p': 70, '480p': 60, '360p': 50, 'Auto': 30, 'HD': 40, 'Unknown': 0
+};
+
+// ── URL-based metadata extraction ──
+
+function parseQuality(url, fallback) {
+  var t = (url || '').toLowerCase();
+  if (/2160|4k|uhd/i.test(t)) return '2160p';
+  if (/1440|2k/i.test(t)) return '1440p';
+  if (/1080/i.test(t)) return '1080p';
+  if (/720/i.test(t)) return '720p';
+  if (/480/i.test(t)) return '480p';
+  if (/360/i.test(t)) return '360p';
+  return fallback || 'HD';
+}
+
+function parseCodec(url, text) {
+  var t = ((text || '') + ' ' + (url || '')).toLowerCase();
+  if (/av1/i.test(t)) return 'AV1';
+  if (/hevc|x265|h\.?265/i.test(t)) return 'x265';
+  if (/x264|h\.?264/i.test(t)) return 'H.264';
+  if (/vp9/i.test(t)) return 'VP9';
+  return '';
+}
+
+function parseAudio(text) {
+  var t = (text || '').toLowerCase();
+  if (/dolby\s*atmos|atmos/i.test(t)) return 'Atmos';
+  if (/truehd/i.test(t)) {
+    var ch = t.match(/truehd\s*(7\.1|5\.1)/i);
+    return 'TrueHD' + (ch ? ' ' + ch[1] : '');
+  }
+  if (/dts[\s.-]?hd/i.test(t)) return 'DTS-HD';
+  if (/dts[\s.-]?x/i.test(t)) return 'DTS:X';
+  if (/dts/i.test(t)) return 'DTS';
+  if (/ddp|eac3|e-ac3/i.test(t)) {
+    var ch2 = t.match(/(7\.1|5\.1|2\.0)/);
+    return 'EAC3' + (ch2 ? ' ' + ch2[1] : '');
+  }
+  if (/dd\s*5\.1|ac3\s*5\.1|dolby\s*digital|dolby\s*5/i.test(t)) return 'DD 5.1';
+  if (/dd\s*2\.0|ac3\s*2\.0/i.test(t)) return 'DD 2.0';
+  if (/aac/i.test(t)) {
+    var ch3 = t.match(/(7\.1|5\.1|2\.0)/);
+    return 'AAC' + (ch3 ? ' ' + ch3[1] : '');
+  }
+  if (/opus/i.test(t)) return 'Opus';
+  if (/mp3|mpeg/i.test(t)) return 'MP3';
+  return '';
+}
+
+function parseHDR(text) {
+  var t = (text || '').toLowerCase();
+  if (/dolby\s*vision|dovi/i.test(t)) return 'DV';
+  if (/hdr10\+/i.test(t)) return 'HDR10+';
+  if (/hdr10/i.test(t)) return 'HDR10';
+  if (/hdr/i.test(t)) return 'HDR';
+  if (/sdr/i.test(t)) return 'SDR';
+  if (/10[\s.-]?bit|hi10/i.test(t)) return '10-bit';
+  return '';
+}
+
+function parseSource(text) {
+  var t = (text || '').toLowerCase();
+  if (/web[\s.-]?dl|webdl/i.test(t)) return 'WEB-DL';
+  if (/webrip/i.test(t)) return 'WEBRip';
+  if (/blu[\s.-]?ray|bluray|bdrip|brrip/i.test(t)) return 'BluRay';
+  if (/hdrip/i.test(t)) return 'HDRip';
+  if (/hdtv/i.test(t)) return 'HDTV';
+  if (/dvdrip/i.test(t)) return 'DVDRip';
+  if (/camrip|cam\b/i.test(t)) return 'CAM';
+  if (/ts\b|telesync/i.test(t)) return 'TS';
+  return '';
+}
+
+function parseSize(text) {
+  var m = (text || '').match(/\[?([\d.]+)\s*(GB|MB|gb|mb)\]?/i);
+  if (!m) return '';
+  return parseFloat(m[1]).toFixed(1) + ' ' + m[2].toUpperCase();
+}
+
+function parseLanguage(text) {
+  var t = (text || '').toLowerCase();
+  var langs = [];
+  if (/latino|español\s*latino|esp\s*lat|audio\s*latino/i.test(t)) langs.push('Latino');
+  else if (/castellano|español|spanish|espa/i.test(t)) langs.push('Castellano');
+  if (/subtitulado|vose|sub\b/i.test(t) && !/dub/i.test(t)) langs.push('Subtitulado');
+  if (/english|inglés|eng\b/i.test(t)) langs.push('English');
+  if (/dual\s*audio/i.test(t)) langs = ['Dual Audio'];
+  if (/multi\s*audio/i.test(t)) langs = ['Multi Audio'];
+  return langs;
+}
+
+function parseService(text) {
+  var t = (text || '').toLowerCase();
+  if (/netflix|nf\b/i.test(t)) return 'Netflix';
+  if (/amazon|amzn|prime\s*video/i.test(t)) return 'Prime Video';
+  if (/disney\+|disney\s*plus/i.test(t)) return 'Disney+';
+  if (/apple\s*tv\+?|aptv/i.test(t)) return 'Apple TV+';
+  if (/hbo\s*max/i.test(t)) return 'Max';
+  if (/\bhbo\b/i.test(t)) return 'HBO';
+  if (/hulu/i.test(t)) return 'Hulu';
+  if (/paramount\+?/i.test(t)) return 'Paramount+';
+  if (/peacock/i.test(t)) return 'Peacock';
+  return '';
+}
+
+function parseIMAX(text) {
+  return /\bimax\b/i.test(text || '') ? 'IMAX' : '';
+}
+
+function parseFPS(text) {
+  var m = (text || '').match(/\b(60|50|30|25|24)\s*fps\b/i);
+  return m ? m[1] + 'FPS' : '';
+}
+
+function parseHost(url, server) {
+  var u = (url || '').toLowerCase();
+  var s = (server || '').toLowerCase();
+  if (/goodstream|gs\.one/i.test(u + s)) return 'GoodStream';
+  if (/vimeos|vms\.sh/i.test(u + s)) return 'Vimeos';
+  if (/streamwish|hlswish|hglink|embedwish|awish|strwish|wishfast|dwish|filelions|wishembed/i.test(u + s)) return 'StreamWish';
+  if (/filemoon|moonalu|moonembed|bysedikamoum|fmoon/i.test(u + s)) return 'Filemoon';
+  if (/vidhide|vidhidepro|vidhidevip|vadisov|vaiditv|vhaudm|dintezuvio|vedonm/i.test(u + s)) return 'VidHide';
+  if (/voe\.sx|voe-sx|voex|marissashare|cloudwindow/i.test(u + s)) return 'VOE';
+  if (/doodstream|dood\.|ds2video/i.test(u + s)) return 'DoodStream';
+  if (/uqload/i.test(u + s)) return 'Uqload';
+  if (/ok\.ru|okru/i.test(u + s)) return 'OK.ru';
+  if (/pixeldrain/i.test(u + s)) return 'Pixeldrain';
+  return s || server || '';
+}
+
+// ── Label builder ──
+
+function buildStreamLabel(stream, providerName) {
+  var url = stream.url || '';
+  var quality = stream.quality || parseQuality(url, 'HD');
+  var server = stream.serverName || stream.serverLabel || stream.servername || '';
+  var language = stream.lang || stream.language || stream.audio || '';
+  var rawText = stream.rawText || stream.description || stream.label || '';
+  var combined = url + ' ' + rawText + ' ' + (server || '');
+  var isReal = stream.isReal === true;
+  var isVerified = stream.verified === true;
+  var checkMark = isReal ? ' \u2705' : '';
+
+  // Parse metadata
+  var codec = parseCodec(url, combined);
+  var audio = parseAudio(combined);
+  var hdr = parseHDR(combined);
+  var source = parseSource(combined);
+  var size = parseSize(combined);
+  var imax = parseIMAX(combined);
+  var fps = parseFPS(combined);
+  var service = parseService(combined);
+  var host = parseHost(url, server);
+  var langs = parseLanguage(language || combined);
+
+  // Both lines actually empty means we fall back
+  if (!langs.length) langs = ['Latino'];
+
+  // ── Build line 1 (name): Provider • Quality • IMAX • Service ──
+  var nameParts = [providerName, quality.toUpperCase()];
+  if (imax) nameParts.push(imax);
+  if (service) nameParts.push(service);
+  if (host) nameParts.push(host);
+  var name = nameParts.join(' • ') + checkMark;
+
+  // ── Build line 2 (title): multi-line with metadata ──
+  var line1Parts = [];
+  if (langs.length) line1Parts.push(langs.join(' • '));
+  if (size) line1Parts.push(size);
+  var line1 = line1Parts.join(' • ');
+
+  var line2Parts = [];
+  if (source) line2Parts.push(source);
+  if (codec) line2Parts.push(codec);
+  if (hdr) line2Parts.push(hdr);
+  if (audio) line2Parts.push(audio);
+  if (fps) line2Parts.push(fps);
+  var line2 = line2Parts.join(' • ');
+
+  var title;
+  if (line1 && line2) title = line1 + '\n' + line2;
+  else if (line1) title = line1;
+  else if (line2) title = line2;
+  else title = langs.join(' • ') + ' - ' + (host || server || 'Server');
+
+  // Quality weight for Nuvio's sorter
+  var qNorm = quality.toLowerCase().replace(/p$/i, '');
+  var resWeight = Q_WEIGHTS[quality] || Q_WEIGHTS['HD'];
+
+  return {
+    name: name,
+    title: title,
+    quality: quality,
+    _resWeight: resWeight,
+    _sizeWeight: size ? parseFloat(size) * (size.toUpperCase().includes('GB') ? 1024 : 1) : 0
+  };
+}
+
+// Export for CommonJS environments
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    buildStreamLabel: buildStreamLabel,
+    parseQuality: parseQuality,
+    parseCodec: parseCodec,
+    parseAudio: parseAudio,
+    parseHDR: parseHDR,
+    parseSource: parseSource,
+    parseSize: parseSize,
+    parseLanguage: parseLanguage,
+    parseService: parseService,
+    Q_WEIGHTS: Q_WEIGHTS
+  };
+}
+
+  });
+  __define("title_match.js", function (module, exports) {
+/**
+ * title_match.js — shared, QuickJS-safe title matching (ported from the
+ * advanced reference providers). Self-contained: no external deps, only the
+ * global `fetch` for TMDB multi-locale + alternative-title harvesting.
+ *
+ * Fixes the "wrong title" class of bug: naive substring matches (e.g. "Origen"
+ * picking "Los miserables. El origen") are replaced by a Jaccard (word-set)
+ * similarity + year/season/sequel penalty, an exact/alias match is preferred,
+ * and short/generic queries stop matching much-longer unrelated titles.
+ *
+ * Adds (vs the original): alternative_titles + translations harvest (with CJK
+ * drop for Latino sites), trailing-digit/season suffix strip, word-ratio
+ * (token set) matching, and slug-variant generation for multi-locale search.
+ *
+ * Usage:
+ *   const { getTMDBTitles, calculateTitleSimilarity, pickBestTitleMatch,
+ *           stripNumberSuffix, tokenSubsetMatch, slugify, buildSlugVariants } = __localModule("title_match.js");
+ */
+
+function normalizeTitle(title) {
+  if (!title) return "";
+  return title.toLowerCase()
+    .replace(/\b(the|a|an|el|la|los|las|de|del|y|un|una|le|les|un)\b/g, " ")
+    .replace(/[:\-–—_]/g, " ")
+    .replace(/[^\w\s]/g, " ")
+    .replace(/\s+/g, " ").trim();
+}
+
+/** Strip a trailing all-digit token (site appends season/sequel: "The Matrix 1"). */
+function stripNumberSuffix(title) {
+  if (!title) return title;
+  return String(title).replace(/\s*\d+\s*$/, "").trim();
+}
+
+/** Strip a trailing roman-numeral token (common for sequels in some catalogs). */
+function stripRomanSuffix(title) {
+  if (!title) return title;
+  return String(title).replace(/\s+(?:iv|vi|iii|ii|ix|v|viii|vii|i)\s*$/i, "").trim();
+}
+
+/** Word-ratio (token set) containment: are ALL significant query words present? */
+function tokenSubsetMatch(query, candidate) {
+  const q = query.split(/\s+/).filter(w => w.length > 2);
+  const c = new Set((candidate || "").split(/\s+/).filter(Boolean));
+  if (!q.length) return false;
+  return q.every(w => c.has(w));
+}
+
+/** Jaccard (word-set) similarity, in [0,1]. */
+function calculateTitleSimilarity(title1, title2) {
+  const n1 = normalizeTitle(title1), n2 = normalizeTitle(title2);
+  if (n1 === n2) return 1;
+  const w1 = n1.split(/\s+/).filter(Boolean), w2 = n2.split(/\s+/).filter(Boolean);
+  if (!w1.length || !w2.length) return 0;
+  const s2 = new Set(w2);
+  const inter = w1.filter((w) => s2.has(w)).length;
+  const union = new Set([...w1, ...w2]).size;
+  const extra = w2.filter((w) => !new Set(w1).has(w)).length;
+  let score = inter / union - extra * 0.05;
+  if (w1.every((w) => s2.has(w))) score += 0.2; // query fully contained
+  // A single-word query shouldn't grab a multi-word title (e.g. "matrix" → "matrix reloaded").
+  if (w1.length === 1 && w2.length > 1) score -= 0.4;
+  return score;
+}
+
+/**
+ * Pick the best match from candidate objects [{title, year?, url?}] against a
+ * list of media titles (+ optional year/season). Prefers exact and alias
+ * matches; penalizes year mismatch, wrong season and wrong sequel.
+ */
+function pickBestTitleMatch(mediaTitles, year, candidates, mediaType, season) {
+  if (!candidates || !candidates.length) return null;
+  const titles = (mediaTitles || []).map(t => String(t)).concat((mediaTitles || []).map(t => stripNumberSuffix(t)));
+  let best = null, bestScore = 0;
+  for (const c of candidates) {
+    if (!c.title) continue;
+    let score = 0;
+    for (const mt of titles) {
+      let s = calculateTitleSimilarity(mt, c.title);
+      // exact / full-word-subset bonus (helps cross-locale site titles)
+      if (normalizeTitle(mt) === normalizeTitle(c.title)) s = 1;
+      else if (tokenSubsetMatch(mt, c.title)) s = Math.max(s, 0.85);
+      // trailing-digit strip equality ("the matrix 1" vs "the matrix")
+      if (normalizeTitle(stripNumberSuffix(mt)) === normalizeTitle(stripNumberSuffix(c.title))) s = Math.max(s, 0.9);
+      if (s > score) score = s;
+    }
+    if (year && c.year) {
+      const dy = Math.abs(parseInt(year, 10) - parseInt(c.year, 10));
+      // sequel mismatch: candidate ends with a trailing digit that isn't this year
+      const trailing = String(c.title).match(/\s*(\d+)\s*$/);
+      if (trailing && String(year) !== trailing[1]) score -= 0.25;
+      if (dy === 0) score += 0.2;
+      else if (dy <= 1) score += 0.1;
+      else if (dy > 5) score -= 0.3;
+    }
+    if (mediaType === "tv" && season) {
+      const tl = String(c.title).toLowerCase();
+      if (tl.includes(`season ${season}`) || tl.includes(`s${season}`) || tl.includes(`temporada ${season}`)) score += 0.5;
+      const m = tl.match(/season\s*(\d+)|s(\d+)|temporada\s*(\d+)/i);
+      if (m && parseInt(m[1] || m[2] || m[3], 10) !== parseInt(season, 10)) score -= 0.8;
+    }
+    if (score > bestScore && score > 0.3) { bestScore = score; best = c; }
+  }
+  return best;
+}
+
+/** Drop CJK/Japanese rows (Latino catalogs rarely carry kanji titles; keep the localized name). */
+function isCjk(s) {
+  return /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(s || "");
+}
+
+/**
+ * Harvest multi-locale titles (es-MX/es-ES/en-US) + original_title +
+ * alternative_titles (Latin) + translations, dropping CJK rows. Returns
+ * { titles:[], year, imdb_id, original } or null.
+ */
+async function getTMDBTitles(tmdbId, mediaType, key, ua) {
+  try {
+    const titles = new Set(); let year = "", imdb_id = null, original = "";
+    const type = mediaType === "tv" ? "tv" : "movie";
+    const langs = ["es-MX", "es-ES", "en-US"];
+    for (const lang of langs) {
+      const url = `https://api.themoviedb.org/3/${type}/${tmdbId}?api_key=${key}&language=${lang}`;
+      const res = await fetch(url, { headers: { "User-Agent": ua } }).then(r => r.json());
+      const t = type === "movie" ? (res.title || res.original_title) : (res.name || res.original_name);
+      if (t && !isCjk(t)) titles.add(t);
+      const orig = res.original_title || res.original_name;
+      if (orig && !isCjk(orig)) { titles.add(orig); if (!original) original = orig; }
+      if (!imdb_id && res.imdb_id) imdb_id = res.imdb_id;
+      if (!year) year = (res.release_date || res.first_air_date || "").substring(0, 4);
+    }
+    // alternative_titles (Latin locales) + translations — cross-language recall
+    try {
+      const alt = await fetch(`https://api.themoviedb.org/3/${type}/${tmdbId}/alternative_titles?api_key=${key}`, { headers: { "User-Agent": ua } }).then(r => r.json());
+      for (const t of (alt.titles || [])) if (t.title && !isCjk(t.title)) titles.add(t.title);
+    } catch (e) {}
+    try {
+      const tr = await fetch(`https://api.themoviedb.org/3/${type}/${tmdbId}/translations?api_key=${key}`, { headers: { "User-Agent": ua } }).then(r => r.json());
+      for (const t of (tr.translations || [])) {
+        const d = t.data || {};
+        const n = d.title || d.name;
+        if (n && !isCjk(n)) titles.add(n);
+      }
+    } catch (e) {}
+    return titles.size ? { titles: Array.from(titles), year, imdb_id, original } : null;
+  } catch (e) { return null; }
+}
+
+/** Slugify a title for /movies/<slug>, /search?q= etc. */
+function slugify(title) {
+  return String(title || "")
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " y ")
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .trim().replace(/\s+/g, "-");
+}
+
+/** Build a handful of candidate slugs from a set of titles (multi-locale recall). */
+function buildSlugVariants(titles, year) {
+  const out = [];
+  const seen = new Set();
+  for (const t of titles) {
+    if (!t) continue;
+    const base = slugify(stripNumberSuffix(t));
+    const full = slugify(t);
+    for (const v of [base, full]) {
+      if (v && v.length > 2 && !seen.has(v)) { seen.add(v); out.push(v); }
+    }
+    if (year && !seen.has(slugify(t) )) out.push(slugify(t));
+  }
+  // also the bare original title (no year)
+  return out;
+}
+
+module.exports = {
+  normalizeTitle, calculateTitleSimilarity, pickBestTitleMatch, getTMDBTitles,
+  stripNumberSuffix, stripRomanSuffix, tokenSubsetMatch, slugify, buildSlugVariants, isCjk,
+};
+
+  });
+  return __localModule;
+})();
 /* __FETCH_RETRY__ */
 (function () {
   var g = (typeof globalThis !== 'undefined') ? globalThis
@@ -51,8 +474,8 @@
  *
  * Resolver implementations adapted from nuvio-providers-latino-v2.
  */
-var streamLabels = (function(){try{return require("./stream_labels.js")}catch(e){return null}})();
-var titleMatch = (function(){try{return require("./title_match.js")}catch(e){return null}})();
+var streamLabels = (function(){try{return __localModule("stream_labels.js")}catch(e){return null}})();
+var titleMatch = (function(){try{return __localModule("title_match.js")}catch(e){return null}})();
 var buildStreamLabel = streamLabels ? streamLabels.buildStreamLabel : function(s,pn) {
  var q = s.quality||"HD", sr = s.serverName||s.serverLabel||s.servername||"";
  var l = s.lang||s.language||s.audio||"Latino", r = s.isReal===true;
@@ -542,7 +965,7 @@ async function resolveDoodstream(embedUrl) {
         const passPath = match[1];
         const token   = match[2] || passPath.split("/").pop();
         const domain  = new URL(url).origin;
-        const passRes = await fetch(`${domain}${passPath}/${token}`, {
+        const passRes = await fetch(`${domain}/pass_md5/${passPath}/${token}`, {
             headers: { "User-Agent": UA, "Referer": url }
         });
         if (!passRes.ok) throw new Error(`pass_md5 HTTP ${passRes.status}`);

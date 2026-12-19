@@ -12583,17 +12583,23 @@ async function __xuperGetStreams(tmdbId, mediaType, season, episode) {
     try {
       var resolved = await globalThis.__tv.resolve(picks[i].ref);
       var copies = [resolved].concat(resolved && resolved.alternatives ? resolved.alternatives : []);
+      var subs = (resolved && resolved.subtitles ? resolved.subtitles : []).map(function (s) {
+        return { url: s.url, language: s.lang || s.language || "Unknown", name: s.name || s.lang || "Xuper" };
+      });
       for (var j = 0; j < copies.length; j++) {
         var copy = copies[j];
         if (!copy || !copy.url) continue;
         var label = [picks[i].title, copy.label].filter(Boolean).join(" \u00b7 ");
-        output.push({
+        var item = {
           title: label,
           name: label,
           url: copy.url,
           provider: "Xuper",
+          quality: copy.quality || "HD",
           headers: copy.headers || {}
-        });
+        };
+        if (subs.length) item.subtitles = subs;
+        output.push(item);
       }
     } catch (error) {
       console.log("xuper resolve: " + (error && error.message ? error.message : error));
@@ -12601,7 +12607,9 @@ async function __xuperGetStreams(tmdbId, mediaType, season, episode) {
   }
   var seen = {};
   return output.filter(function (item) {
-    var key = item.url.replace(/[?&]retry=\d+/, "");
+    // keep the ?retry=N variants: when the CDN answers 503/EOF the player can
+    // fall back to another retry link instead of dropping the whole source.
+    var key = item.url;
     if (seen[key]) return false;
     seen[key] = true;
     return true;
