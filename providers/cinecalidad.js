@@ -327,6 +327,14 @@ var N = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
 function O(e) {
   return d(this, null, function* () {
     try {
+      // 2026-12: shared resolver (pg gate POST -> playback grant -> X-XVS-Playback header).
+      try {
+        const __shared = require("./cdn_resolvers.js");
+        if (__shared && typeof __shared.resolveVimeos === "function") {
+          const __r = yield __shared.resolveVimeos(e);
+          if (__r) return __r;
+        }
+      } catch (__e) {}
       console.log(`[Vimeos] Resolviendo: ${e}`);
       let t = yield fetch(e, { headers: { "User-Agent": N, Referer: "https://vimeos.net/", Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" }, redirect: "follow" });
       if (!t.ok)

@@ -621,6 +621,14 @@ async function resolveOkRu(embedUrl) {
 }
 
 async function resolveVimeos(embedUrl) {
+    // 2026-12: shared resolver (pg gate POST -> playback grant -> X-XVS-Playback header).
+    try {
+        const shared = require("./cdn_resolvers.js");
+        if (shared && typeof shared.resolveVimeos === "function") {
+            const r = await shared.resolveVimeos(embedUrl);
+            if (r) return r;
+        }
+    } catch (e) {}
     try {
         console.log("[Vimeos] Resolviendo: " + embedUrl);
         const html = await fetch(embedUrl, {

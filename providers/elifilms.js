@@ -372,6 +372,14 @@ function firstM3u8(text) {
 // "https://allcalidad.cc"]); a vimeos.net or absent Referer gets a 1 KB stub
 // instead of the stream payload, so the parent origin MUST be forwarded.
 async function resolveVimeosEmbed(embedUrl, referer) {
+    // 2026-12: shared resolver (pg gate POST -> playback grant -> X-XVS-Playback header).
+    try {
+        const shared = require("./cdn_resolvers.js");
+        if (shared && typeof shared.resolveVimeos === "function") {
+            const r = await shared.resolveVimeos(embedUrl, referer);
+            if (r) return r;
+        }
+    } catch (e) {}
     const headers = {
         "User-Agent": USER_AGENT,
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",

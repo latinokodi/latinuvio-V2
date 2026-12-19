@@ -333,19 +333,26 @@ async function getVidurlPage(vidurlPath) {
 
     const s = bigScript[1];
 
-    // PoW params
-    const challengeM = s.match(/const POW_CHALLENGE\s*=\s*'([^']+)'/);
-    const difficultyM = s.match(/const POW_DIFFICULTY\s*=\s*(\d+)/);
-    const saltM       = s.match(/const POW_SALT\s*=\s*'([^']+)'/);
-
-    if (!challengeM || !difficultyM || !saltM) {
-        console.log("[EntrePeliculas] PoW params not found in script");
-        return null;
+    // 2026-12: the page (now an embed69 player) derives the link key from
+    // LINK_CHALLENGE + LINK_SALT — SHA-256 of the concatenation, no PoW nonce.
+    // Keep the old POW_* + nonce path as a fallback.
+    let challenge = null, difficulty = 0, salt = null, directKey = null;
+    const linkChalM = s.match(/LINK_CHALLENGE\s*=\s*['"]([^'"]+)['"]/);
+    const linkSaltM = s.match(/LINK_SALT\s*=\s*['"]([^'"]+)['"]/);
+    if (linkChalM && linkSaltM) {
+        directKey = nodeCrypto.createHash("sha256").update(linkChalM[1] + linkSaltM[1]).digest();
+    } else {
+        const challengeM = s.match(/const POW_CHALLENGE\s*=\s*'([^']+)'/);
+        const difficultyM = s.match(/const POW_DIFFICULTY\s*=\s*(\d+)/);
+        const saltM       = s.match(/const POW_SALT\s*=\s*'([^']+)'/);
+        if (!challengeM || !difficultyM || !saltM) {
+            console.log("[EntrePeliculas] PoW params not found in script");
+            return null;
+        }
+        challenge  = challengeM[1];
+        difficulty = parseInt(difficultyM[1]);
+        salt       = saltM[1];
     }
-
-    const challenge  = challengeM[1];
-    const difficulty = parseInt(difficultyM[1]);
-    const salt       = saltM[1];
 
     // dataLink JSON array — the encrypted embed list
     const dataLinkM = s.match(/(?:const|let)\s+dataLink\s*=\s*(\[[\s\S]*?\]);/);
@@ -359,7 +366,7 @@ async function getVidurlPage(vidurlPath) {
         return null;
     }
 
-    return { challenge, difficulty, salt, dataLink };
+    return { challenge, difficulty, salt, dataLink, directKey };
 }
 
 // ---------------------------------------------------------------------------
@@ -614,6 +621,14 @@ async function resolveVoe(embedUrl) {
 }
 
 async function resolveVimeos(embedUrl) {
+    // 2026-12: shared resolver (pg gate POST -> playback grant -> X-XVS-Playback header).
+    try {
+        const shared = require("./cdn_resolvers.js");
+        if (shared && typeof shared.resolveVimeos === "function") {
+            const r = await shared.resolveVimeos(embedUrl);
+            if (r) return r;
+        }
+    } catch (e) {}
     try {
         console.log("[Vimeos] Resolviendo: " + embedUrl);
         const html = await fetch(embedUrl, {
@@ -675,6 +690,15 @@ function serverNameToResolver(servername, url) {
 }
 
 async function resolveEmbed(url) {
+    // 2026-12: prefer the shared resolver stack (it covers morencius/hglink/to
+    // and the current VOE/StreamWish/VidHide flows that the local copies lag).
+    try {
+        const cdn = require("./cdn_resolvers.js");
+        if (cdn && typeof cdn.resolveEmbed === "function") {
+            const r = await cdn.resolveEmbed(url);
+            if (r && r.url) return r;
+        }
+    } catch (e) {}
     if (isMirror(url, "STREAMWISH")) return resolveStreamwish(url);
     if (isMirror(url, "VIDHIDE"))    return resolveVidhide(url);
     if (isMirror(url, "VOE"))        return resolveVoe(url);
@@ -781,10 +805,10 @@ async function getStreams(id, type, season, episode) {
     const vidurlData = await getVidurlPage(vidurlPath);
     if (!vidurlData) { console.log("[EntrePeliculas] vidurl page extraction failed"); return []; }
 
-    const { challenge, difficulty, salt, dataLink } = vidurlData;
+    const { challenge, difficulty, salt, dataLink, directKey } = vidurlData;
 
-    // --- Step 4: Solve PoW to derive AES key ---
-    const aesKey = await solvePoW(challenge, difficulty, salt);
+    // --- Step 4: Derive AES key (direct SHA-256 in the 2026-12 scheme, else PoW) ---
+    const aesKey = directKey || await solvePoW(challenge, difficulty, salt);
     if (!aesKey) { console.log("[EntrePeliculas] PoW solving failed"); return []; }
 
     // --- Step 5: Decrypt all embed links ---

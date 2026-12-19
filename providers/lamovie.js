@@ -336,7 +336,15 @@ function resolvePacker(embedUrl) {
     return null;
   });
 }
-function resolveVimeos(embedUrl) {
+async function resolveVimeos(embedUrl) {
+  // 2026-12: shared resolver (pg gate POST -> playback grant -> X-XVS-Playback header).
+  try {
+    const shared = require("./cdn_resolvers.js");
+    if (shared && typeof shared.resolveVimeos === "function") {
+      const r = await shared.resolveVimeos(embedUrl);
+      if (r) return r;
+    }
+  } catch (e) {}
   var originMatch = embedUrl.match(/^(https?:\/\/[^/]+)/);
   var origin = originMatch ? originMatch[1] : "https://vimeos.net";
   var playHeaders = { "User-Agent": DEFAULT_HEADERS["User-Agent"], "Referer": origin + "/", "Origin": origin };

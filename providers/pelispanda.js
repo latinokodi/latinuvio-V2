@@ -2553,7 +2553,21 @@ var require_resolvers = __commonJS({
     var { resolve: resolveVidhide } = require_vidhide();
     var { resolve: resolveGoodstream } = require_goodstream();
     var { resolve: resolveFastream } = require_fastream();
-    var { resolve: resolveVimeos } = require_vimeos();
+    var { resolve: __resolveVimeosLegacy } = require_vimeos();
+    var resolveVimeos = function (url) {
+      var __shared = null;
+      try { __shared = require("./cdn_resolvers.js"); } catch (e) {}
+      if (__shared && typeof __shared.resolveVimeos === "function") {
+        return Promise.resolve(__shared.resolveVimeos(url)).then(function (r) {
+          if (r) {
+            if (!r.serverName) r.serverName = r.server || "Vimeos";
+            return r;
+          }
+          return __resolveVimeosLegacy(url);
+        }).catch(function () { return __resolveVimeosLegacy(url); });
+      }
+      return __resolveVimeosLegacy(url);
+    };
     var { resolve: resolveBuzzheavier } = require_buzzheavier();
     var { resolve: resolveOkru } = (init_okru(), __toCommonJS(okru_exports));
     var { resolve: resolvePixeldrain } = require_pixeldrain();

@@ -1382,6 +1382,14 @@ var INDIVIDUAL_TIMEOUT = 1e4;
 var BATCH_SIZE = 20;
 function deriveEmbed69AesKey(html) {
   try {
+    // 2026-12: the page now derives the link key from LINK_CHALLENGE + LINK_SALT
+    // (no PoW nonce): key = SHA-256(LINK_CHALLENGE || LINK_SALT). Both constants
+    // are printed in the inline player script and change per page load.
+    const linkChalMatch = html.match(/LINK_CHALLENGE\s*=\s*['"]([^'"]+)['"]/);
+    const linkSaltMatch = html.match(/LINK_SALT\s*=\s*['"]([^'"]+)['"]/);
+    if (linkChalMatch && linkSaltMatch) {
+      return CryptoJS3.SHA256(linkChalMatch[1] + linkSaltMatch[1]);
+    }
     const chalMatch = html.match(/POW_CHALLENGE\s*=\s*['\"]([^'\"]+)['\"]/);
     const diffMatch = html.match(/POW_DIFFICULTY\s*=\s*(\d+)/);
     const saltMatch = html.match(/POW_SALT\s*=\s*['\"]([^'\"]+)['\"]/);

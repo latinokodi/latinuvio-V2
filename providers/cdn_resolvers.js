@@ -148,13 +148,152 @@ async function resolveGoodstream(embedUrl) {
   return m3 ? { url: m3, server: 'GoodStream', quality: '1080p', headers: { 'Referer': 'https://goodstream.one/', 'User-Agent': UA } } : null;
 }
 
-async function resolveVimeos(embedUrl) {
-  const html = await fetchPage(embedUrl);
+// ── Vimeos (2026-12) ────────────────────────────────────────────────────────
+// The embed is gated: GET returns a "pg_challenge" form (op/file_code/pg_*)
+// that the browser POSTs back; the resulting player page carries a playback
+// grant. The master playlist and every variant/segment 403s unless the grant
+// credential is sent as `X-XVS-Playback`. Two grant shapes exist:
+//   window.xvsPlayback = XVSPlaybackGuard.create({ url, credential })
+//   CONFIG.pgRuntimeGrant = { credential, url }        (the ?cf= pages)
+// A Referer of vimeos.net on the gate GET makes the POST answer an empty
+// 900-byte page, so the gate is fetched WITHOUT one.
+function readJsonObjectAt(text, start) {
+  let depth = 0, inStr = false, esc = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inStr) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; continue; }
+    if (ch === '"') { inStr = true; continue; }
+    if (ch === '{') depth++;
+    else if (ch === '}') { depth--; if (depth === 0) return text.slice(start, i + 1); }
+  }
+  return null;
+}
+
+function vimeosFindGrant(html) {
   if (!html) return null;
-  const pm = html.match(/eval\s*\(\s*function\s*\(p,a,c,k,e,[dr]\)[\s\S]*?\.split\('\|'\)[^)]*\)\)/);
-  if (pm) { const up = unpackEval(pm[0]); if (up) { const url = extractM3u8(up); if (url) return { url, server: 'Vimeos', quality: '1080p', headers: { 'Referer': 'https://vimeos.net/', 'Origin': 'https://vimeos.net', 'User-Agent': UA } }; } }
-  const m3 = extractM3u8(html);
-  return m3 ? { url: m3, server: 'Vimeos', quality: '1080p', headers: { 'Referer': 'https://vimeos.net/', 'User-Agent': UA } } : null;
+  const tryObj = (raw) => {
+    if (!raw) return null;
+    try {
+      const g = JSON.parse(raw);
+      if (g && g.credential && g.url) return { credential: String(g.credential), url: String(g.url).replace(/\\\//g, '/') };
+    } catch (e) {}
+    return null;
+  };
+  let gi = html.indexOf('XVSPlaybackGuard.create(');
+  if (gi !== -1) {
+    const bs = html.indexOf('{', gi);
+    if (bs !== -1) { const got = tryObj(readJsonObjectAt(html, bs)); if (got) return got; }
+  }
+  const pi = html.indexOf('pgRuntimeGrant');
+  if (pi !== -1) {
+    const bs = html.indexOf('{', pi);
+    if (bs !== -1) { const got = tryObj(readJsonObjectAt(html, bs)); if (got) return got; }
+  }
+  const cm = html.match(/"credential"\s*:\s*"([0-9a-f]{64})"/i);
+  if (cm) { const um = html.match(/"url"\s*:\s*"([^"]+\.m3u8[^"]*)"/i); if (um) return { credential: cm[1], url: um[1].replace(/\\\//g, '/') }; }
+  return null;
+}
+
+async function vimeosGateFetch(embedUrl, referer) {
+  const doGet = async (ref) => {
+    try {
+      const h = ref ? Object.assign({}, HEADERS, { 'Referer': ref }) : HEADERS;
+      const r = await fetch(embedUrl, { headers: h, redirect: 'follow', signal: timeoutSignal(12000) });
+      return r.ok ? await r.text() : null;
+    } catch (e) { return null; }
+  };
+  let html = await doGet(referer && !/vimeos\./i.test(referer) ? referer : '');
+  if (!html) return null;
+  for (let round = 0; round < 3; round++) {
+    if (html.indexOf('pg_challenge') === -1 && html.indexOf('pg_credential') === -1) break;
+    const inputs = {}; const inRe = /<input[^>]*type=["']hidden["'][^>]*>/gi; let im;
+    while ((im = inRe.exec(html))) {
+      const n = (im[0].match(/name=["']([^"']+)["']/i) || [])[1];
+      const v = (im[0].match(/value=["']([^"']*)["']/i) || [])[1] || '';
+      if (n) inputs[n] = v;
+    }
+    if (!inputs.pg_challenge && !inputs.pg_credential) break;
+    const action = (html.match(/<form[^>]*action=["']([^"']+)["']/i) || [])[1] || embedUrl;
+    let postUrl = action;
+    if (!/^https?:/i.test(action)) {
+      const origin = (embedUrl.match(/^(https?:\/\/[^/]+)/i) || [])[1] || 'https://vimeos.net';
+      postUrl = origin + (action.charAt(0) === '/' ? action : '/' + action);
+    }
+    const body = Object.keys(inputs).map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(inputs[k])).join('&');
+    try {
+      const r = await fetch(postUrl, {
+        method: 'POST',
+        headers: Object.assign({}, HEADERS, {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Origin': 'https://vimeos.net',
+          'Referer': embedUrl,
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        }),
+        body: body, redirect: 'follow', signal: timeoutSignal(15000),
+      });
+      if (!r.ok) break;
+      const next = await r.text();
+      if (!next || next === html) break;
+      html = next;
+    } catch (e) { break; }
+  }
+  return html;
+}
+
+async function resolveVimeos(embedUrl, referer) {
+  try {
+    let html = await vimeosGateFetch(embedUrl, referer);
+    if (!html) return null;
+
+    const grant = vimeosFindGrant(html);
+    let url = grant && grant.url ? grant.url : null;
+    let credential = grant && grant.credential ? grant.credential : null;
+
+    // Older cf-token payload: window.VIDAPI_CF_STREAM_RESPONSE.data.stream_urls[]
+    // (its playback credential now comes from the pgRuntimeGrant parsed above).
+    if (!url) {
+      const vi = html.indexOf('VIDAPI_CF_STREAM_RESPONSE');
+      if (vi !== -1) {
+        const bs = html.indexOf('{', vi);
+        const raw = bs !== -1 ? readJsonObjectAt(html, bs) : null;
+        if (raw) {
+          try { const o = JSON.parse(raw); const list = (o && o.data && o.data.stream_urls) || []; if (list.length && /^https?:/i.test(list[0])) { url = list[0]; if (!credential) credential = null; } } catch (e) {}
+        }
+      }
+    }
+
+    if (!url) {
+      const pm = html.match(/eval\s*\(\s*function\s*\(p,a,c,k,e,[dr]\)[\s\S]*?\.split\('\|'\)[^)]*\)\)/);
+      if (pm) { const up = unpackEval(pm[0]); if (up) url = extractM3u8(up); }
+    }
+    if (!url) url = extractM3u8(html);
+    if (!url) return null;
+
+    const headers = { 'User-Agent': UA, 'Referer': 'https://vimeos.net/' };
+    if (credential) headers['X-XVS-Playback'] = credential;
+
+    // Quality from the master playlist. No Range header here: with one,
+    // vimeos strips the access tokens from the segment URLs.
+    let quality = '1080p';
+    try {
+      const mr = await fetch(url, { headers: headers, redirect: 'follow', signal: timeoutSignal(8000) });
+      if (mr.ok) {
+        const mt = await mr.text();
+        if (mt.indexOf('#EXTM3U') !== -1) {
+          let best = 0, mm; const re = /RESOLUTION=\d+x(\d+)/gi;
+          while ((mm = re.exec(mt))) { const h = parseInt(mm[1], 10); if (h > best) best = h; }
+          if (best >= 2160) quality = '4K';
+          else if (best >= 1080) quality = '1080p';
+          else if (best >= 720) quality = '720p';
+          else if (best >= 480) quality = '480p';
+          else if (best >= 360) quality = '360p';
+          else if (best) quality = best + 'p';
+        }
+      }
+    } catch (e) {}
+
+    return { url: url, server: 'Vimeos', quality: quality, headers: headers };
+  } catch (e) { return null; }
 }
 
 async function resolveAudinifer(embedUrl) {

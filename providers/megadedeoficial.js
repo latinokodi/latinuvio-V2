@@ -66,13 +66,22 @@ async function getStreams(id, type, season, episode) {
   const page = await H.fetchText(HOST + path, { Referer: HOST + '/' }, 15000);
   if (page.status !== 200) return log('page', page.status), [];
 
-  const challenge = (page.text.match(/POW_CHALLENGE\s*=\s*['"]([^'"]+)['"]/) || [])[1];
-  const difficulty = parseInt((page.text.match(/POW_DIFFICULTY\s*=\s*(\d+)/) || [])[1], 10);
-  const salt = (page.text.match(/POW_SALT\s*=\s*['"]([^'"]+)['"]/) || [])[1];
   const dataLinkRaw = (page.text.match(/(?:const|let)\s+dataLink\s*=\s*(\[[\s\S]*?\]);/) || [])[1];
-  if (!challenge || !difficulty || !salt || !dataLinkRaw) return log('no pow payload'), [];
-
-  const solution = solvePow(challenge, difficulty, salt);
+  if (!dataLinkRaw) return log('no dataLink'), [];
+  // 2026-12: the vidurl page (embed69 player) now derives the link key from
+  // LINK_CHALLENGE + LINK_SALT = SHA-256(concat), no PoW nonce. Keep POW_* fallback.
+  const linkChal = (page.text.match(/LINK_CHALLENGE\s*=\s*['"]([^'"]+)['"]/) || [])[1];
+  const linkSalt = (page.text.match(/LINK_SALT\s*=\s*['"]([^'"]+)['"]/) || [])[1];
+  let solution = null;
+  if (linkChal && linkSalt) {
+    solution = { key: CryptoJS.SHA256(linkChal + linkSalt) };
+  } else {
+    const challenge = (page.text.match(/POW_CHALLENGE\s*=\s*['"]([^'"]+)['"]/) || [])[1];
+    const difficulty = parseInt((page.text.match(/POW_DIFFICULTY\s*=\s*(\d+)/) || [])[1], 10);
+    const salt = (page.text.match(/POW_SALT\s*=\s*['"]([^'"]+)['"]/) || [])[1];
+    if (!challenge || !difficulty || !salt) return log('no pow payload'), [];
+    solution = solvePow(challenge, difficulty, salt);
+  }
   if (!solution) return [];
   let dataLink = [];
   try { dataLink = JSON.parse(dataLinkRaw); } catch (e) { return []; }
