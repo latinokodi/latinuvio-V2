@@ -537,6 +537,17 @@ async function resolveEmbed(embedUrl) {
     if (isMirror(embedUrl, "DOODSTREAM")) return resolveDoodstream(embedUrl);
     if (isMirror(embedUrl, "STREAMTAPE")) return resolveStreamtape(embedUrl);
     const u = embedUrl.toLowerCase();
+    // 2026-12: pelis182's own player is paulinito.com/player/<id>/ and it
+    // 403s unless the Referer is the embedding site (BASE_URL). The shared
+    // generic page resolver sends a self-referer and gets a 403.
+    if (u.includes("paulinito")) {
+        try {
+            const ph = await fetch(embedUrl, { headers: { "User-Agent": USER_AGENT, "Referer": BASE_URL + "/" } }).then(r => r.text());
+            const pm = ph.match(/https?:\/\/[^"'\s<>\\]+\.m3u8[^"'\s<>\\]*/i)
+                || (ph.match(/(?:file|source)\s*[:=]\s*["']([^"']+\.m3u8[^"']*)["']/i) || [])[1];
+            if (pm) return { url: pm, server: "Paulinito", quality: "1080p", headers: { "User-Agent": USER_AGENT, "Referer": BASE_URL + "/" } };
+        } catch (e) {}
+    }
     if (u.includes("waaw.to") || u.includes("netu.tv")) return resolveWaaw(embedUrl);
     if (u.includes("fastream.to") || u.includes("fastream.co")) return resolveFastream(embedUrl);
     // Shared resolvers cover the newer mirror hosts this provider hands out
