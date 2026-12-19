@@ -543,9 +543,9 @@ async function resolveEmbed(embedUrl) {
     if (u.includes("paulinito")) {
         try {
             const ph = await fetch(embedUrl, { headers: { "User-Agent": USER_AGENT, "Referer": BASE_URL + "/" } }).then(r => r.text());
-            const pm = ph.match(/https?:\/\/[^"'\s<>\\]+\.m3u8[^"'\s<>\\]*/i)
-                || (ph.match(/(?:file|source)\s*[:=]\s*["']([^"']+\.m3u8[^"']*)["']/i) || [])[1];
-            if (pm) return { url: pm, server: "Paulinito", quality: "1080p", headers: { "User-Agent": USER_AGENT, "Referer": BASE_URL + "/" } };
+            const pmMatch = ph.match(/https?:\/\/[^"'\s<>\\]+\.m3u8[^"'\s<>\\]*/i);
+            const pm = (pmMatch && pmMatch[0]) || (ph.match(/(?:file|source)\s*[:=]\s*["']([^"']+\.m3u8[^"']*)["']/i) || [])[1];
+            if (pm) return { url: pm, server: "Paulinito", quality: "1080p", headers: { "User-Agent": USER_AGENT, "Referer": "https://paulinito.com/" } };
         } catch (e) {}
     }
     if (u.includes("waaw.to") || u.includes("netu.tv")) return resolveWaaw(embedUrl);

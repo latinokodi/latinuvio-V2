@@ -98,7 +98,10 @@ async function getTMDBInfo(id, type) {
 
 async function searchVerPelis(query) {
     try {
-        const url = `${BASE_URL}/?s=${encodeURIComponent(query)}`;
+        // 2026-12: the site's ?s= search endpoint is Cloudflare-403 for plain
+        // fetch; the pretty WP search URL (/search/<q>/) answers 200 with the
+        // same articles.
+        const url = `${BASE_URL}/search/${encodeURIComponent(query)}/`;
         const html = await fetch(url, { headers: HEADERS }).then(r => r.text());
         const cleanHtml = html.replace(/\n|\r|\t|\s{2}/g, '');
         const matches = [];
